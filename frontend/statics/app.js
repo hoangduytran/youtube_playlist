@@ -8,6 +8,7 @@ const STORAGE = {
   workspaceCache: "playlistReview.workspaceCache"
 };
 const WORKSPACE_CACHE_VERSION = 1;
+const PLAYLIST_WATCH_INTERVAL_MS = 30000;
 
 const state = {
   source: localStorage.getItem(STORAGE.source) || "public",
@@ -37,6 +38,7 @@ const state = {
   abortController: null,
   isAutoLoading: false,
   isLoadingItems: false,
+  watchTimer: null,
   videoCacheByPlaylist: {},
   cacheAvailable: true,
   toastTimer: null
@@ -58,6 +60,7 @@ async function init() {
   }
   refreshIcons();
   await loadServerSettings();
+  startPlaylistWatcher();
 }
 
 function cacheElements() {
@@ -90,6 +93,7 @@ function cacheElements() {
     loadProgress: document.getElementById("load-progress"),
     progressBar: document.getElementById("progress-bar"),
     openPlaylist: document.getElementById("open-playlist"),
+    refreshList: document.getElementById("refresh-list"),
     loadAll: document.getElementById("load-all"),
     stopLoad: document.getElementById("stop-load"),
     exportCsv: document.getElementById("export-csv"),
@@ -168,6 +172,34 @@ function bindEvents() {
 
   els.loadAll.addEventListener("click", async () => {
     await autoLoadItems(state.loadSequence);
+  });
+
+  els.refreshList.addEventListener("click", async () => {
+    logRefreshStatus("manual", "Refresh list button pressed", {
+      playlist: state.currentPlaylist?.title || "",
+      playlistId: state.currentPlaylist?.id || "",
+      loadedItems: state.items.length,
+      knownTotal: knownPlaylistTotal(state.items.length) || "unknown",
+      isBusy: state.isAutoLoading || state.isLoadingItems,
+    });
+    if (!state.currentPlaylist) {
+      toast("Open a playlist first.");
+      return;
+    }
+    if (state.isAutoLoading || state.isLoadingItems) {
+      toast("Wait for the current playlist load to finish.");
+      return;
+    }
+
+    try {
+      await refreshCurrentPlaylistItems({
+        allowInitialFullLoad: false,
+        forceServerScan: true,
+        trigger: "manual",
+      });
+    } catch (error) {
+      showError(error);
+    }
   });
 
   els.stopLoad.addEventListener("click", () => {
@@ -274,6 +306,43 @@ async function loadServerSettings() {
   } catch (error) {
     els.sourceStatus.textContent = "Server offline";
   }
+}
+
+function startPlaylistWatcher() {
+  if (state.watchTimer) window.clearInterval(state.watchTimer);
+  state.watchTimer = window.setInterval(checkCurrentPlaylistForUpdates, PLAYLIST_WATCH_INTERVAL_MS);
+  logRefreshStatus("watcher", "started 30-second YouTube check timer", {
+    intervalSeconds: PLAYLIST_WATCH_INTERVAL_MS / 1000,
+  });
+}
+
+async function checkCurrentPlaylistForUpdates() {
+  const skipReason = playlistWatcherSkipReason();
+  logRefreshStatus("watcher", "30-second check tick", {
+    playlist: state.currentPlaylist?.title || "",
+    playlistId: state.currentPlaylist?.id || "",
+    loadedItems: state.items.length,
+    knownTotal: knownPlaylistTotal(state.items.length) || "unknown",
+    latestAdded: formatLogDate(latestAddedTime(state.items)),
+    skipReason,
+  });
+  if (skipReason) return;
+
+  try {
+    await refreshCurrentPlaylistItems({
+      allowInitialFullLoad: false,
+      trigger: "watcher",
+    });
+  } catch (error) {
+    els.sourceStatus.textContent = error.message || "Playlist watcher check failed";
+  }
+}
+
+function playlistWatcherSkipReason() {
+  if (!state.currentPlaylist) return "no playlist open";
+  if (!state.items.length) return "no local playlist items loaded";
+  if (state.isAutoLoading || state.isLoadingItems) return "playlist load already running";
+  return "";
 }
 
 function saveSettings() {
@@ -440,7 +509,7 @@ async function loadPublicChannel() {
   setBusy(false, `${state.playlists.length} playlists loaded`);
   renderPlaylists();
   saveWorkspaceCache();
-  if (selectedPlaylist) await refreshCurrentPlaylistItems();
+  if (selectedPlaylist) await refreshCurrentPlaylistItems({ trigger: "source refresh" });
 }
 
 async function loadMine() {
@@ -459,7 +528,7 @@ async function loadMine() {
   setBusy(false, `${state.playlists.length} playlists loaded`);
   renderPlaylists();
   saveWorkspaceCache();
-  if (selectedPlaylist) await refreshCurrentPlaylistItems();
+  if (selectedPlaylist) await refreshCurrentPlaylistItems({ trigger: "source refresh" });
 }
 
 async function loadDirectPlaylist() {
@@ -479,7 +548,7 @@ async function loadDirectPlaylist() {
   setBusy(false, "Playlist ready");
   renderPlaylists();
   saveWorkspaceCache();
-  if (selectedPlaylist) await refreshCurrentPlaylistItems();
+  if (selectedPlaylist) await refreshCurrentPlaylistItems({ trigger: "source refresh" });
 }
 
 function retainVideoCacheForPlaylists(playlists) {
@@ -609,34 +678,56 @@ async function fetchNextItemPage(loadId) {
   }
 }
 
-async function refreshCurrentPlaylistItems() {
+async function refreshCurrentPlaylistItems({
+  allowInitialFullLoad = true,
+  forceServerScan = false,
+  trigger = "manual",
+} = {}) {
   if (!state.currentPlaylist) return;
-  if (!state.items.length) {
-    await openPlaylist(state.currentPlaylist, { forceReload: true });
-    return;
-  }
-
-  const originalCount = state.items.length;
-  const expectedTotal = state.currentPlaylist.itemCount || state.itemTotal || originalCount;
-  if (!state.nextItemPageToken && expectedTotal > 0 && expectedTotal < originalCount) {
-    await openPlaylist(state.currentPlaylist, { forceReload: true });
+  if (!state.items.length && !forceServerScan) {
+    if (allowInitialFullLoad) {
+      logRefreshStatus(trigger, "no local items; running full playlist load", {
+        playlist: state.currentPlaylist.title,
+        playlistId: state.currentPlaylist.id,
+      });
+      await openPlaylist(state.currentPlaylist, { forceReload: true });
+    } else {
+      logRefreshStatus(trigger, "skipped; no local items are loaded yet", {
+        playlist: state.currentPlaylist.title,
+        playlistId: state.currentPlaylist.id,
+      });
+      toast("Open or load the playlist first.");
+    }
     return;
   }
 
   stopCurrentLoad({ clearToken: false });
   state.loadSequence += 1;
   const loadId = state.loadSequence;
+  const originalCount = state.items.length;
+  const knownTotal = knownPlaylistTotal(originalCount);
+  const comparisonTotal = forceServerScan ? originalCount : knownTotal;
   const checkpointTime = latestAddedTime(state.items);
-  const expectedNewCount = Math.max(0, expectedTotal - originalCount);
+  let expectedNewCount = 0;
   let pageToken = "";
   let addedTotal = 0;
   let pageCount = 0;
+  let scanForAppendedNewItems = false;
   let wasAborted = false;
 
   state.abortController = new AbortController();
   state.isAutoLoading = true;
   setItemButtons();
-  setBusy(true, "Checking for new videos...");
+  setBusy(true, forceServerScan ? "Checking YouTube for new videos..." : "Checking for new videos...");
+  logRefreshStatus(trigger, "checking YouTube for new playlist items", {
+    playlist: state.currentPlaylist.title,
+    playlistId: state.currentPlaylist.id,
+    localItems: originalCount,
+    knownTotal,
+    comparisonTotal,
+    forceServerScan,
+    localLatestAdded: formatLogDate(checkpointTime),
+  });
 
   try {
     while (loadId === state.loadSequence) {
@@ -644,30 +735,82 @@ async function refreshCurrentPlaylistItems() {
       if (loadId !== state.loadSequence) return;
 
       const pageItems = normalizeVideos(data.items);
+      const nextPageToken = data.next_page_token || "";
+      pageCount += 1;
+
+      if (pageCount === 1) {
+        const snapshot = playlistServerSnapshot(data, pageItems);
+        const consistency = comparePlaylistSnapshot(
+          snapshot,
+          comparisonTotal,
+          checkpointTime,
+        );
+        updateCurrentPlaylistTotal(snapshot.total);
+        logRefreshStatus(trigger, "server snapshot received", {
+          playlist: state.currentPlaylist.title,
+          localItems: originalCount,
+          knownTotal,
+          comparisonTotal,
+          serverTotal: snapshot.total || "unknown",
+          localLatestAdded: formatLogDate(checkpointTime),
+          serverLatestAdded: formatLogDate(snapshot.latestTime),
+          countChanged: consistency.countChanged,
+          latestChanged: consistency.latestChanged,
+          forceServerScan,
+        });
+        if (consistency.isConsistent && !forceServerScan) {
+          logRefreshStatus(trigger, "no playlist changes found", {
+            playlist: state.currentPlaylist.title,
+            pagesChecked: pageCount,
+            newItems: 0,
+          });
+          saveWorkspaceCache();
+          break;
+        }
+        expectedNewCount = Math.max(0, snapshot.total - comparisonTotal);
+        scanForAppendedNewItems = !consistency.latestChanged;
+      }
+
       const mergeStats = mergeIncomingVideoItems(pageItems, checkpointTime);
       addedTotal += mergeStats.added;
-      pageCount += 1;
-      pageToken = data.next_page_token || "";
-      state.itemTotal = data.total_results || state.currentPlaylist.itemCount || state.items.length;
+      pageToken = nextPageToken;
+      logRefreshStatus(trigger, "checked playlist page", {
+        playlist: state.currentPlaylist.title,
+        page: pageCount,
+        received: pageItems.length,
+        newOnPage: mergeStats.added,
+        newTotal: addedTotal,
+        hasNextPage: Boolean(pageToken),
+      });
 
       applyVideoFilters();
       saveWorkspaceCache();
 
-      if (!pageToken || shouldStopIncrementalRefresh({
+      if (!pageToken) {
+        state.nextItemPageToken = "";
+        break;
+      }
+      if (!forceServerScan && shouldStopIncrementalRefresh({
         addedTotal,
         expectedNewCount,
         mergeStats,
         pageCount,
+        scanForAppendedNewItems,
       })) {
-        if (!pageToken) state.nextItemPageToken = "";
         break;
       }
 
+      setBusy(true, `Checking YouTube page ${pageCount + 1}${addedTotal ? ` - ${addedTotal} new so far` : ""}...`);
       await wait(80);
     }
   } catch (error) {
     if (error.name !== "AbortError") throw error;
     wasAborted = true;
+    logRefreshStatus(trigger, "refresh aborted", {
+      playlist: state.currentPlaylist.title,
+      pagesChecked: pageCount,
+      newItems: addedTotal,
+    });
   } finally {
     if (loadId === state.loadSequence) {
       state.isAutoLoading = false;
@@ -677,9 +820,26 @@ async function refreshCurrentPlaylistItems() {
       updateProgress();
       setBusy(false, wasAborted ? "Ready" : addedTotal ? `${addedTotal} new videos added` : "No new videos");
       if (!wasAborted && addedTotal) toast(`${addedTotal} new videos added.`);
+      if (!wasAborted) {
+        logRefreshStatus(trigger, "refresh complete", {
+          playlist: state.currentPlaylist.title,
+          pagesChecked: pageCount,
+          newItems: addedTotal,
+          loadedItems: state.items.length,
+          serverTotal: state.itemTotal || "unknown",
+        });
+      }
       saveWorkspaceCache();
     }
   }
+}
+
+function logRefreshStatus(trigger, message, details = {}) {
+  console.info(`[Playlist Review] ${trigger}: ${message}`, details);
+}
+
+function formatLogDate(time) {
+  return time ? new Date(time).toISOString() : "";
 }
 
 async function loadPlaylistItemPage(pageToken, signal) {
@@ -688,6 +848,37 @@ async function loadPlaylistItemPage(pageToken, signal) {
     page_token: pageToken,
     max_results: 50
   }, { signal });
+}
+
+function playlistServerSnapshot(data, pageItems) {
+  return {
+    total: Number(data.total_results || 0),
+    latestTime: latestAddedTime(pageItems),
+  };
+}
+
+function comparePlaylistSnapshot(snapshot, knownTotal, localLatestTime) {
+  const countChanged = Boolean(snapshot.total && snapshot.total !== knownTotal);
+  const latestChanged = Boolean(snapshot.latestTime && localLatestTime && snapshot.latestTime > localLatestTime);
+  return {
+    countChanged,
+    latestChanged,
+    isConsistent: !countChanged && !latestChanged,
+  };
+}
+
+function knownPlaylistTotal(fallbackTotal) {
+  return Number(state.itemTotal || state.currentPlaylist?.itemCount || fallbackTotal || 0);
+}
+
+function updateCurrentPlaylistTotal(total) {
+  if (!total || !state.currentPlaylist) return;
+  state.itemTotal = total;
+  state.currentPlaylist.itemCount = total;
+  const playlist = state.playlists.find((item) => item.id === state.currentPlaylist.id);
+  if (playlist) playlist.itemCount = total;
+  updatePlaylistHeader();
+  renderPlaylists();
 }
 
 function mergeIncomingVideoItems(incomingItems, checkpointTime = 0) {
@@ -702,13 +893,14 @@ function mergeIncomingVideoItems(incomingItems, checkpointTime = 0) {
   incomingItems.forEach((item) => {
     const key = videoItemKey(item);
     const existingIndex = key ? existing.get(key) : undefined;
+    const itemTime = dateValue(item.publishedAt);
+    if (checkpointTime && (!itemTime || itemTime <= checkpointTime)) {
+      reachedCheckpoint = true;
+    }
 
     if (existingIndex !== undefined) {
       state.items[existingIndex] = { ...state.items[existingIndex], ...item };
       known += 1;
-      if (checkpointTime && dateValue(item.publishedAt) <= checkpointTime) {
-        reachedCheckpoint = true;
-      }
       return;
     }
 
@@ -720,10 +912,12 @@ function mergeIncomingVideoItems(incomingItems, checkpointTime = 0) {
   return { added, known, reachedCheckpoint };
 }
 
-function shouldStopIncrementalRefresh({ addedTotal, expectedNewCount, mergeStats, pageCount }) {
-  if (expectedNewCount <= 0) return pageCount >= 1;
-  if (addedTotal >= expectedNewCount && mergeStats.known > 0) return true;
-  return addedTotal > 0 && mergeStats.reachedCheckpoint;
+function shouldStopIncrementalRefresh({ addedTotal, expectedNewCount, mergeStats, pageCount, scanForAppendedNewItems }) {
+  if (scanForAppendedNewItems) {
+    return Boolean(expectedNewCount && addedTotal >= expectedNewCount);
+  }
+  if (mergeStats.reachedCheckpoint || mergeStats.known > 0) return true;
+  return pageCount >= 1 && mergeStats.added === 0;
 }
 
 function videoItemKey(item) {
@@ -1105,9 +1299,12 @@ function updateProgress() {
 }
 
 function setItemButtons() {
-  const canLoadMore = Boolean(state.currentPlaylist && state.nextItemPageToken && !state.isAutoLoading && !state.isLoadingItems);
+  const isBusy = state.isAutoLoading || state.isLoadingItems;
+  const canLoadMore = Boolean(state.currentPlaylist && state.nextItemPageToken && !isBusy);
+  els.refreshList.disabled = false;
+  els.refreshList.title = "Check the YouTube playlist and add newly added videos";
   els.loadAll.disabled = !canLoadMore;
-  els.stopLoad.disabled = !state.currentPlaylist || (!state.isAutoLoading && !state.isLoadingItems);
+  els.stopLoad.disabled = !state.currentPlaylist || !isBusy;
 }
 
 function resetVideoState() {
