@@ -186,14 +186,11 @@ function bindEvents() {
       toast("Open a playlist first.");
       return;
     }
-    if (state.isAutoLoading || state.isLoadingItems) {
-      toast("Wait for the current playlist load to finish.");
-      return;
-    }
 
     try {
       await refreshCurrentPlaylistItems({
         allowInitialFullLoad: false,
+        forceScanWhenIncomplete: true,
         forceServerScan: true,
         trigger: "manual",
       });
