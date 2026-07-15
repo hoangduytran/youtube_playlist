@@ -707,6 +707,7 @@ async function refreshCurrentPlaylistItems({
   const originalCount = state.items.length;
   const knownTotal = knownPlaylistTotal(originalCount);
   const comparisonTotal = forceServerScan ? originalCount : knownTotal;
+  const newestFirst = isNewestFirstPlaylist(state.currentPlaylist.id);
   const checkpointTime = latestAddedTime(state.items);
   let expectedNewCount = 0;
   let pageToken = "";
@@ -757,8 +758,13 @@ async function refreshCurrentPlaylistItems({
           countChanged: consistency.countChanged,
           latestChanged: consistency.latestChanged,
           forceServerScan,
+          newestFirst,
         });
-        if (consistency.isConsistent && !forceServerScan) {
+        // Count-first guard: the live page-1 snapshot already carries the
+        // server's totalResults and newest added-time. When neither moved,
+        // nothing was added and we stop here — one request, even for a manual
+        // refresh, instead of walking every page.
+        if (consistency.isConsistent) {
           logRefreshStatus(trigger, "no playlist changes found", {
             playlist: state.currentPlaylist.title,
             pagesChecked: pageCount,
@@ -768,7 +774,10 @@ async function refreshCurrentPlaylistItems({
           break;
         }
         expectedNewCount = Math.max(0, snapshot.total - comparisonTotal);
-        scanForAppendedNewItems = !consistency.latestChanged;
+        // Newest-first (uploads) playlists surface new items on page 1, so we
+        // checkpoint-stop as soon as we reach known items. Only append-ordered
+        // playlists need to keep walking toward the tail to collect new items.
+        scanForAppendedNewItems = !newestFirst && !consistency.latestChanged;
       }
 
       const mergeStats = mergeIncomingVideoItems(pageItems, checkpointTime);
@@ -790,7 +799,7 @@ async function refreshCurrentPlaylistItems({
         state.nextItemPageToken = "";
         break;
       }
-      if (!forceServerScan && shouldStopIncrementalRefresh({
+      if (shouldStopIncrementalRefresh({
         addedTotal,
         expectedNewCount,
         mergeStats,
@@ -869,6 +878,13 @@ function comparePlaylistSnapshot(snapshot, knownTotal, localLatestTime) {
 
 function knownPlaylistTotal(fallbackTotal) {
   return Number(state.itemTotal || state.currentPlaylist?.itemCount || fallbackTotal || 0);
+}
+
+function isNewestFirstPlaylist(playlistId) {
+  // Channel "uploads" playlists (UU, UULF, UULP, UUSH, ...) return items
+  // newest-first, so freshly uploaded videos land on page 1. Regular
+  // playlists append new items at the end, where only a full walk reaches them.
+  return typeof playlistId === "string" && playlistId.startsWith("UU");
 }
 
 function updateCurrentPlaylistTotal(total) {
