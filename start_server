@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT_DIR"
+
+PORT="${PORT:-8000}"
+HOST="${HOST:-localhost}"
+PYTHON_BIN="${PYTHON_BIN:-}"
+
+command_exists() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+port_listener_pids() {
+  if ! command_exists lsof; then
+    return 0
+  fi
+  lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null || true
+}
+
+is_this_app_server() {
+  local pid="$1"
+  local command_line
+  command_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  [[ "$command_line" == *"uvicorn"* && "$command_line" == *"backend.main:app"* ]]
+}
+
+app_server_pids_on_port() {
+  local pid
+  for pid in $(port_listener_pids); do
+    if is_this_app_server "$pid"; then
+      echo "$pid"
+    fi
+  done
+}
+
+stop_existing_server() {
+  local pid
+  local found=0
+  for pid in $(app_server_pids_on_port); do
+    found=1
+    echo "Stopping existing server on $HOST:$PORT (pid $pid)..." >&2
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+
+  if [[ "$found" -eq 0 ]]; then
+    return 0
+  fi
+
+  wait_for_server_exit
+}
+
+wait_for_server_exit() {
+  local attempt
+  local remaining
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    remaining="$(app_server_pids_on_port)"
+    if [[ -z "$remaining" ]]; then
+      return 0
+    fi
+    sleep 0.2
+  done
+
+  for pid in $remaining; do
+    echo "Force stopping server on $HOST:$PORT (pid $pid)..." >&2
+    kill -KILL "$pid" 2>/dev/null || true
+  done
+}
+
+if [[ -z "$PYTHON_BIN" ]]; then
+  if [[ -n "${PYENV:-}" && -x "$PYENV/bin/python3" ]]; then
+    PYTHON_BIN="$PYENV/bin/python3"
+  else
+    PYTHON_BIN="python3"
+  fi
+fi
+
+if [[ ! -f ".env" ]]; then
+  echo "Missing .env. Create it from .env.example and set SESSION_SECRET." >&2
+  exit 1
+fi
+
+if [[ ! -f "auth/client_secret.json" ]]; then
+  echo "Missing auth/client_secret.json." >&2
+  exit 1
+fi
+
+stop_existing_server
+
+exec "$PYTHON_BIN" -m uvicorn backend.main:app --host "$HOST" --port "$PORT"

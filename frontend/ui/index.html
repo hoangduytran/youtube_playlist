@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>YouTube Playlist Review</title>
+    <link rel="stylesheet" href="/statics/styles.css">
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
+    <script src="/statics/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Controls">
+        <header class="brand">
+          <div class="brand-mark" aria-hidden="true">YT</div>
+          <div>
+            <h1>Playlist Review</h1>
+            <p id="auth-state">Not connected</p>
+          </div>
+        </header>
+
+        <section class="control-group" aria-labelledby="source-heading">
+          <h2 id="source-heading">Source</h2>
+          <div class="segmented" role="tablist" aria-label="Playlist source">
+            <button class="seg-button is-active" type="button" role="tab" aria-selected="true" data-source="public">Channel</button>
+            <button class="seg-button" type="button" role="tab" aria-selected="false" data-source="mine">Mine</button>
+            <button class="seg-button" type="button" role="tab" aria-selected="false" data-source="direct">Playlist</button>
+          </div>
+        </section>
+
+        <form id="settings-form" class="control-group">
+          <h2>Access</h2>
+          <label for="api-key">API key override</label>
+          <input id="api-key" name="api-key" type="password" autocomplete="off" placeholder="AIza...">
+
+          <div class="button-row">
+            <button class="button button-secondary" type="submit">
+              <i data-lucide="save"></i>
+              <span>Save</span>
+            </button>
+            <button id="connect-google" class="button button-primary" type="button">
+              <i data-lucide="plug"></i>
+              <span>Connect</span>
+            </button>
+            <button id="disconnect-google" class="button button-secondary" type="button">
+              <i data-lucide="log-out"></i>
+              <span>Logout</span>
+            </button>
+          </div>
+        </form>
+
+        <form id="source-form" class="control-group">
+          <h2 id="source-form-heading">Channel</h2>
+          <div id="channel-field" class="field-stack">
+            <label for="channel-input">Channel handle or ID</label>
+            <input id="channel-input" name="channel-input" type="text" autocomplete="off" value="@willhdq">
+          </div>
+
+          <div id="playlist-field" class="field-stack" hidden>
+            <label for="playlist-input">Playlist URL or ID</label>
+            <input id="playlist-input" name="playlist-input" type="text" autocomplete="off" placeholder="https://www.youtube.com/playlist?list=...">
+          </div>
+
+          <button id="load-source" class="button button-primary full-width" type="submit">
+            <i data-lucide="list-plus"></i>
+            <span>Load</span>
+          </button>
+        </form>
+
+        <section class="control-group">
+          <h2>Playlist Filters</h2>
+          <label for="playlist-search">Search by name</label>
+          <div class="input-with-icon">
+            <i data-lucide="search"></i>
+            <input id="playlist-search" type="search" autocomplete="off" placeholder="Playlist name">
+          </div>
+
+          <label for="playlist-sort-field">Sort</label>
+          <select id="playlist-sort-field">
+            <option value="title">Alphabetic</option>
+            <option value="publishedAt">Date</option>
+            <option value="itemCount">Number of videos</option>
+          </select>
+
+          <label for="playlist-sort-dir">Direction</label>
+          <select id="playlist-sort-dir">
+            <option value="asc">Ascending</option>
+            <option value="desc">Descending</option>
+          </select>
+        </section>
+      </aside>
+
+      <main class="workspace">
+        <section class="topbar" aria-label="Current source">
+          <div>
+            <p id="source-status" class="eyebrow">Ready</p>
+            <h2 id="workspace-title">@willhdq playlists</h2>
+          </div>
+          <div class="topbar-actions">
+            <a id="channel-link" class="button button-link is-disabled" href="#" target="_blank" rel="noreferrer">
+              <i data-lucide="external-link"></i>
+              <span>Channel</span>
+            </a>
+            <button id="refresh-source" class="button button-secondary" type="button">
+              <i data-lucide="refresh-cw"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="playlist-band" aria-labelledby="playlists-heading">
+          <div class="band-header">
+            <div>
+              <p class="eyebrow">Playlists</p>
+              <h2 id="playlists-heading">No playlists loaded</h2>
+            </div>
+            <span id="playlist-count" class="pill">0</span>
+          </div>
+          <div id="playlist-list" class="playlist-grid" aria-live="polite">
+            <div class="empty-state">No playlists loaded.</div>
+          </div>
+        </section>
+
+        <section class="video-band" aria-labelledby="videos-heading">
+          <div class="video-header">
+            <div class="video-title-block">
+              <p id="playlist-meta" class="eyebrow">Playlist</p>
+              <h2 id="videos-heading">No playlist selected</h2>
+              <div id="load-progress" class="progress-text">0 loaded</div>
+            </div>
+            <div class="video-actions">
+              <a id="open-playlist" class="button button-link is-disabled" href="#" target="_blank" rel="noreferrer">
+                <i data-lucide="external-link"></i>
+                <span>Open</span>
+              </a>
+              <button id="load-all" class="button button-secondary" type="button" disabled>
+                <i data-lucide="download"></i>
+                <span>Load all</span>
+              </button>
+              <button id="stop-load" class="button button-danger" type="button" disabled>
+                <i data-lucide="square"></i>
+                <span>Stop</span>
+              </button>
+              <button id="export-csv" class="button button-secondary" type="button" disabled>
+                <i data-lucide="file-down"></i>
+                <span>CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="progress-track" aria-hidden="true">
+            <span id="progress-bar"></span>
+          </div>
+
+          <div class="table-controls">
+            <label class="control-inline" for="video-search">
+              <span class="visually-hidden">Search videos</span>
+              <div class="input-with-icon compact">
+                <i data-lucide="search"></i>
+                <input id="video-search" type="search" autocomplete="off" placeholder="Video name">
+              </div>
+            </label>
+
+            <label class="control-inline" for="video-sort-field">
+              <span>Sort</span>
+              <select id="video-sort-field">
+                <option value="title">Alphabetic</option>
+                <option value="publishedAt">Date</option>
+                <option value="position">Number of video</option>
+                <option value="channelTitle">Authors</option>
+              </select>
+            </label>
+
+            <label class="control-inline" for="video-sort-dir">
+              <span>Direction</span>
+              <select id="video-sort-dir">
+                <option value="asc">Ascending</option>
+                <option value="desc">Descending</option>
+              </select>
+            </label>
+
+            <label class="control-inline" for="review-filter">
+              <span>Status</span>
+              <select id="review-filter">
+                <option value="all">All</option>
+                <option value="open">Open</option>
+                <option value="reviewed">Reviewed</option>
+              </select>
+            </label>
+
+            <label class="control-inline" for="page-size">
+              <span>Rows</span>
+              <select id="page-size">
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </label>
+
+            <div class="pager" aria-label="Video pages">
+              <button id="first-page" class="icon-button" type="button" aria-label="First page" title="First page" disabled>
+                <i data-lucide="chevrons-left"></i>
+              </button>
+              <button id="prev-page" class="icon-button" type="button" aria-label="Previous page" title="Previous page" disabled>
+                <i data-lucide="chevron-left"></i>
+              </button>
+              <label class="page-jump" for="page-number">
+                <span>Page</span>
+                <input id="page-number" class="page-input" type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="Page number">
+              </label>
+              <span id="page-state" class="page-total">of 1</span>
+              <button id="next-page" class="icon-button" type="button" aria-label="Next page" title="Next page" disabled>
+                <i data-lucide="chevron-right"></i>
+              </button>
+              <button id="last-page" class="icon-button" type="button" aria-label="Last page" title="Last page" disabled>
+                <i data-lucide="chevrons-right"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="check-col">
+                    <button type="button" class="sort-button" data-sort="reviewed">Done</button>
+                  </th>
+                  <th class="number-col">
+                    <button type="button" class="sort-button" data-sort="position">#</button>
+                  </th>
+                  <th class="thumb-col">Image</th>
+                  <th>
+                    <button type="button" class="sort-button" data-sort="title">Title</button>
+                  </th>
+                  <th>
+                    <button type="button" class="sort-button" data-sort="channelTitle">Channel</button>
+                  </th>
+                  <th>
+                    <button type="button" class="sort-button" data-sort="publishedAt">Added</button>
+                  </th>
+                  <th class="link-col">Link</th>
+                </tr>
+              </thead>
+              <tbody id="video-table-body">
+                <tr>
+                  <td colspan="7" class="empty-table">No videos loaded.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

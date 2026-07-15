@@ -1,0 +1,176 @@
+# Blender Git project configuration.
+# Use dotted keys for nested sections (paths.*, server.*, database.*).
+#
+# This file contains simple key/value entries. Keys are referenced by
+# the programmatic loader `blender_git_config.py` and by the compatibility
+# wrapper `ProjectConfig` exposed from that module.
+#
+# Comments below explain where each value is used and mark UNUSED when
+# a value is present but not referenced by code.
+
+# Base directory for all relative app paths. "." means this app directory.
+home_directory: .
+
+# Canonical PO used for tests and the find/replace test-suite
+# Used by: tests in find-replace and many test helpers
+test_po_path: data/po_files/blender-manual-manual-vi.po
+
+# Canonical PO used for plural-only test cases
+# Used by: apply-from-review plural tests
+plural_test_po_path: data/po_files/plural_test.po
+
+# Output dir used by test scripts and reproductible outputs
+# Used by: many scripts; default for generated artifacts
+output_dir: output_files/repl
+
+# Paths section — helpers in `blender_git_config.load_config_dict` expose
+# these as the `paths` section. Tests and scripts should prefer helpers
+# such as `get_path("output_dir")` and `get_path("data_dir")`.
+
+# Root output directory for general artifacts
+# Used by: `blender_git_config.get_output_dir()` and scripts that call it
+paths.output_dir: output_files
+
+# Source data dir containing po_files/, database/, etc.
+# Used by: scripts that build paths for PO files and DB defaults
+paths.data_dir: data
+
+# Project_files directory used for auxiliary inputs/outputs
+# Used by: many chat & translation scripts
+paths.project_files_dir: project_files
+
+# Chat markdown root
+# Used by: chat importers and analysis tools
+paths.chats_dir: project_files/chats
+
+# Logging config path (INI)
+# Used by: `src/common/debug_log.setup_logging_from_config`
+paths.logging_config_path: config/logging_config.ini
+
+# Find/Replace workspace and derived output locations
+# Used by: find-replace GUI panels and local runner defaults
+paths.find_replace_dir: .
+paths.find_replace_output_dir: output_files/repl
+paths.find_replace_history_dir: data/database
+
+# Default PO directory used by GUI directory pickers
+# Used by: Find panel directory picker defaults
+paths.default_po_directory: data/po_files
+
+# Find/Replace DB path (primary DB)
+# Used by: find-replace CLI helpers and `open_find_replace_db_sqlite_web.py`
+paths.find_replace_db_path: output_files/find_replace/find_replace.db
+
+# Job history settings for Find/Replace and Review apply workflows
+# Used by: run_repl.py, review_apply.py, and Job History GUI panel
+history.enabled: true
+history.use_db: true
+history.dir: data/database
+history.db_file: history.db
+history.retention_days: 3
+history.git_patches: true
+history.auto_cleanup: true
+
+# Find/Replace cache DB (dry-run cache)
+# Used by: cache management scripts and demo helpers
+paths.find_replace_cache_db_path: output_files/find_replace_cache/find_replace_cache.db
+
+# Find/Replace changesets DB (history of changes)
+# Used by: maintenance tools; set to UNUSED if not present
+paths.find_replace_changesets_db_path: output_files/find_replace/find_replace_changesets.db
+
+# Review sessions DB (review tooling)
+# UNUSED - no current code references this directly
+paths.review_sessions_db_path: output_files/review_sessions/review_sessions.db # UNUSED
+
+# PO dictionaries DB path
+# Used by: `view_po_db.py` fallback helpers and PO export scripts
+paths.po_dicts_db_path: data/database/po_dicts.db
+
+# PO-table mappings used by translation lookup service and CLI tools
+# Used by: `src.po_tables`, `src.translation.service`, and `ftr.py`
+po_tables.INTERFACE_VI: data/po_files/vi.po
+po_tables.MAIN_DICT: data/po_files/main_dict.po
+
+# Chat database cohort settings
+# `chat_database.md_file_path` is used by chat importers to find markdown files
+chat_database.md_file_path: project_files/chats
+
+# Chat database file path
+# Used by: chat importers and stats tools
+chat_database.path: output_files/chat_history/chat_history.db
+
+# Server configuration: preferred base URL for admin scripts and demos
+# Used by: `admin_po_update.py`, `chat_history_crud.py`, demo scripts
+server.fastapi_url: http://127.0.0.1:8000
+server.host: 127.0.0.1
+server.fastapi_port: 8000
+
+# Debug configuration used by `src/common/debug_log` loader
+# debug.enabled accepts true/false; debug.level is a standard logging level
+# Used by: `src/common/debug_log` to set DEBUG and DEBUG_LEVEL env vars
+debug.enabled: false
+debug.level: DEBUG
+
+# Dictionary file mappings (domain -> path)
+# Used by: importers & reimport scripts; the values are resolved relative
+# to repo root by `ProjectConfig.dictionary_files` helper
+dictionary_files.MAIN_DICT: data/po_files/blender-manual-manual-vi.po
+dictionary_files.INTERFACE_VI: data/po_files/vi.po
+dictionary_files.VN_GOES_FIRST: data/po_files/vn_goes_first.po
+dictionary_files.REF: data/po_files/ref_dict.po
+dictionary_files.CURRENT_VI: data/po_files/20250606_blender-ui-ui-vi_05.po
+dictionary_files.BLENDER_MAN: data/po_files/current_blender_manual_merge_flat_0001.po
+dictionary_files.ABBREV: data/po_files/current_abbrev_list.po
+dictionary_files.TEST_SMALL: data/po_files/test_small.po
+dictionary_files.KEYBOARD: data/po_files/keyboard.po
+dictionary_files.NO_LOWERCASE: data/po_files/no_lowercase.po
+
+# Database table mappings (domain -> table name)
+# Used by: importer scripts to map dict types to DB tables
+#
+# NOTE: this project uses UPPERCASE table names to match the domain keys.
+# If you change these, also update export/import scripts that reference them.
+database.tables.MAIN_DICT: MAIN_DICT
+database.tables.INTERFACE_VI: INTERFACE_VI
+database.tables.VN_GOES_FIRST: VN_GOES_FIRST
+database.tables.REF: REF
+database.tables.CURRENT_VI: CURRENT_VI
+database.tables.BLENDER_MAN: BLENDER_MAN
+database.tables.ABBREV: ABBREV
+database.tables.KEYBOARD: KEYBOARD
+database.tables.TEST_SMALL: TEST_SMALL
+database.tables.NO_LOWERCASE: NO_LOWERCASE
+
+# PO DB Explorer paging
+# Used by: PO DB Explorer table pagination controls
+database.table_view_page_size: 50
+
+# Translation service defaults
+# Used by: PO lookup service, Google fallback, and suggestion persistence
+translation.source_language: en
+translation.target_language: vi
+translation.use_rst_handlers: true
+translation.google_scheme: https
+translation.google_host: translate.googleapis.com
+translation.google_port: 443
+translation.google_path: /translate_a/single
+translation.google_timeout_seconds: 15
+translation.database_path: data/database/po_dicts.db
+translation.suggestions_table: SUGGESTIONS
+
+# Rechat script defaults
+# Used by: `src/chat_transform/rechat.sh` and related test helpers
+rechat.target_file: project_files/chats/test_sessions_today.md
+rechat.staged_dir: output_files/staged
+rechat.staged_prefix: test_sessions_today.md
+rechat.parsed_suffix: .staged_parse.md
+rechat.snippets_report_suffix: .snippets_report.md
+rechat.workers: 6
+rechat.rename_on_success: true
+rechat.default_descriptor: session
+
+# Review panel autosave controls
+# Used by: Review tab autosave timer and recovery logic
+review.autosave_enabled: true
+review.autosave_interval: 10
