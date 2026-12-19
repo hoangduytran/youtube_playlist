@@ -30,6 +30,17 @@ class YouTubeApiClient(ABC):
     ) -> Dict[str, Any]:
         """Return decoded JSON from a YouTube API endpoint."""
 
+    @abstractmethod
+    async def post_json(
+        self,
+        path: str,
+        params: Mapping[str, Any],
+        json_body: Mapping[str, Any],
+        credentials: ApiCredentials,
+        require_access_token: bool = False,
+    ) -> Dict[str, Any]:
+        """Post JSON to a YouTube API endpoint and return decoded JSON."""
+
 
 class HttpYouTubeApiClient(YouTubeApiClient):
     """HTTP implementation of the YouTube API client."""
@@ -53,6 +64,45 @@ class HttpYouTubeApiClient(YouTubeApiClient):
     ) -> Dict[str, Any]:
         """Return decoded JSON from a YouTube API endpoint."""
 
+        return await self.request_json(
+            "GET",
+            path,
+            params,
+            {},
+            credentials,
+            require_access_token=require_access_token,
+        )
+
+    async def post_json(
+        self,
+        path: str,
+        params: Mapping[str, Any],
+        json_body: Mapping[str, Any],
+        credentials: ApiCredentials,
+        require_access_token: bool = False,
+    ) -> Dict[str, Any]:
+        """Post JSON to a YouTube API endpoint and return decoded JSON."""
+
+        return await self.request_json(
+            "POST",
+            path,
+            params,
+            json_body,
+            credentials,
+            require_access_token=require_access_token,
+        )
+
+    async def request_json(
+        self,
+        method: str,
+        path: str,
+        params: Mapping[str, Any],
+        json_body: Mapping[str, Any],
+        credentials: ApiCredentials,
+        require_access_token: bool = False,
+    ) -> Dict[str, Any]:
+        """Send a YouTube API request and decode the JSON response."""
+
         request_params = clean_params(params)
         headers = build_auth_headers(credentials, require_access_token)
         if not headers:
@@ -62,9 +112,11 @@ class HttpYouTubeApiClient(YouTubeApiClient):
             request_params["key"] = api_key
 
         try:
-            response = await self.http_client.get(
+            response = await self.http_client.request(
+                method,
                 f"{self.api_base_url}/{path.lstrip('/')}",
                 params=request_params,
+                json=dict(json_body) if json_body else None,
                 headers=headers,
             )
         except httpx.HTTPError as exc:

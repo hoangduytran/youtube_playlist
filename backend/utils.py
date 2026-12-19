@@ -7,8 +7,9 @@ from urllib.parse import parse_qs, urlparse
 
 
 DEFAULT_CHANNEL = "@willhdq"
-PLAYLIST_ID_RE = re.compile(r"([A-Za-z0-9_-]{13,})")
+PLAYLIST_ID_RE = re.compile(r"((?:PL|UU|LL|FL|OLAK5uy_|RD)[A-Za-z0-9_-]{10,})")
 CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{20,}$")
+PLAYLIST_PLACEHOLDERS = frozenset(("PLAYLIST_URL_OR_ID", "playlist_url_or_id"))
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,8 @@ def extract_playlist_id(raw_input: str) -> str:
     """Extract a playlist ID from a URL or raw ID."""
 
     raw = (raw_input or "").strip()
+    if raw in PLAYLIST_PLACEHOLDERS:
+        return ""
     parsed = urlparse(raw)
     if parsed.scheme and parsed.netloc:
         query = parse_qs(parsed.query)
@@ -73,4 +76,3 @@ def extract_playlist_id(raw_input: str) -> str:
             return values[0]
     match = PLAYLIST_ID_RE.search(raw)
     return match.group(1) if match else ""
-

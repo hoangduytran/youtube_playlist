@@ -8,6 +8,9 @@ from typing import Tuple
 from dotenv import load_dotenv
 
 
+DEFAULT_OAUTH_SCOPES = ("https://www.googleapis.com/auth/youtube.readonly",)
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings loaded from environment variables."""
@@ -23,6 +26,7 @@ class Settings:
     statics_dir: Path
     ui_dir: Path
     http_timeout_seconds: float
+    title_translation_cache_file: Path
 
     @property
     def has_api_key(self) -> bool:
@@ -61,10 +65,25 @@ def get_settings() -> Settings:
         session_secret=os.getenv("SESSION_SECRET", "").strip(),
         oauth_redirect_uri=os.getenv(
             "OAUTH_REDIRECT_URI",
-            "http://localhost:8000/oauth/callback",
+            "http://localhost:8500/oauth/callback",
         ).strip(),
-        oauth_scopes=("https://www.googleapis.com/auth/youtube.readonly",),
+        oauth_scopes=parse_oauth_scopes(
+            os.getenv("YOUTUBE_OAUTH_SCOPES", ""),
+        ),
         statics_dir=project_dir / "frontend" / "statics",
         ui_dir=project_dir / "frontend" / "ui",
         http_timeout_seconds=float(os.getenv("YOUTUBE_HTTP_TIMEOUT", "20")),
+        title_translation_cache_file=project_dir
+        / os.getenv("TITLE_TRANSLATION_CACHE", "cache/title_translations.json"),
     )
+
+
+def parse_oauth_scopes(raw_scopes: str) -> Tuple[str, ...]:
+    """Parse optional comma-separated OAuth scopes."""
+
+    scopes = tuple(
+        scope.strip()
+        for scope in raw_scopes.split(",")
+        if scope.strip()
+    )
+    return scopes or DEFAULT_OAUTH_SCOPES

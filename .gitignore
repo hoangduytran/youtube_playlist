@@ -30,6 +30,8 @@ token*.json
 *.log
 logs/
 application.log
+reports/
+cache/
 *.sqlite
 *.sqlite3
 

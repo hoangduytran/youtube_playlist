@@ -161,7 +161,7 @@
               <span class="visually-hidden">Search videos</span>
               <div class="input-with-icon compact">
                 <i data-lucide="search"></i>
-                <input id="video-search" type="search" autocomplete="off" placeholder="Video name">
+                <input id="video-search" type="search" autocomplete="off" placeholder="Video name (original or translated)">
               </div>
             </label>
 
@@ -191,6 +191,19 @@
                 <option value="reviewed">Reviewed</option>
               </select>
             </label>
+
+            <div class="control-inline">
+              <label for="title-language">Titles</label>
+              <select id="title-language">
+                <option value="original">Original</option>
+                <option value="en">English</option>
+                <option value="vi">Vietnamese</option>
+              </select>
+              <button id="translate-titles" class="button button-secondary" type="button" title="Translate all loaded titles; search then also matches translated text">
+                <i data-lucide="languages"></i>
+                <span>Translate</span>
+              </button>
+            </div>
 
             <label class="control-inline" for="page-size">
               <span>Rows</span>

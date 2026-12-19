@@ -4,7 +4,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 
-PORT="${PORT:-8000}"
+PORT="${PORT:-8500}"
 HOST="${HOST:-localhost}"
 PYTHON_BIN="${PYTHON_BIN:-}"
 

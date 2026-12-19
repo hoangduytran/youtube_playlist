@@ -80,6 +80,7 @@ def test_callback_requires_code_verifier(tmp_path: Path) -> None:
         statics_dir=tmp_path,
         ui_dir=tmp_path,
         http_timeout_seconds=20,
+        title_translation_cache_file=tmp_path / "title_translations.json",
     )
     service = GoogleOAuthService(
         settings,

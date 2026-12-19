@@ -32,6 +32,19 @@ class FakeYouTubeClient(YouTubeApiClient):
             return playlist_items_payload()
         return {}
 
+    async def post_json(
+        self,
+        path: str,
+        params: Mapping[str, Any],
+        json_body: Mapping[str, Any],
+        credentials: ApiCredentials,
+        require_access_token: bool = False,
+    ) -> Dict[str, Any]:
+        """Record write calls for interface completeness."""
+
+        self.calls.append((path, dict(params), credentials, require_access_token))
+        return {"id": "CREATED"}
+
 
 def test_channel_source_loads_all_playlist_pages() -> None:
     client = FakeYouTubeClient()
@@ -151,4 +164,3 @@ def playlist_items_payload() -> Dict[str, Any]:
         ],
         "pageInfo": {"totalResults": 1, "resultsPerPage": 1},
     }
-

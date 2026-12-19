@@ -622,6 +622,18 @@ tr:last-child td {
   font-size: 12px;
 }
 
+.video-title span.video-title-translated {
+  color: var(--ink);
+  font-size: 13px;
+  font-style: italic;
+  opacity: 0.75;
+}
+
+#translate-titles.is-active {
+  border-color: var(--green);
+  color: var(--green);
+}
+
 .review-check {
   width: 18px;
   height: 18px;

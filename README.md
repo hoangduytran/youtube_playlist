@@ -16,10 +16,10 @@ tests/             Backend unit tests
 ```bash
 $PYENV/bin/python3 -m pip install -r requirements.txt
 $PYENV/bin/python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-$PYENV/bin/python3 -m uvicorn backend.main:app --port 8000
+$PYENV/bin/python3 -m uvicorn backend.main:app --port 8500
 ```
 
-Open `http://localhost:8000`.
+Open `http://localhost:8500`.
 
 You can also leave `YOUTUBE_API_KEY` unset and enter an API key in the left panel. The frontend sends that key only to the local FastAPI backend.
 For live reload during development, add `--reload`.
@@ -28,7 +28,7 @@ Create a local `.env` before starting the server:
 
 ```env
 SESSION_SECRET=replace-this-with-the-generated-random-value
-OAUTH_REDIRECT_URI=http://localhost:8000/oauth/callback
+OAUTH_REDIRECT_URI=http://localhost:8500/oauth/callback
 ```
 
 ## Credentials
@@ -39,7 +39,7 @@ Create credentials in Google Cloud:
 2. Create an **API key** for public channel and playlist access.
 3. Create an **OAuth Web application client** for private or account-owned playlists.
 4. Put the downloaded file at `auth/client_secret.json`.
-5. For OAuth, add `http://localhost:8000/oauth/callback` to **Authorized redirect URIs**.
+5. For OAuth, add `http://localhost:8500/oauth/callback` to **Authorized redirect URIs**.
 
 OAuth starts at `/login`, returns through `/oauth/callback`, and stores refreshed local credentials in ignored `auth/token.json`.
 
@@ -58,6 +58,38 @@ OAuth starts at `/login`, returns through `/oauth/callback`, and stores refreshe
 - A direct playlist URL or playlist ID.
 
 YouTube returns playlists and playlist items in pages of up to 50 records, so the app keeps fetching pages in the background and lets you page through the table while it loads.
+
+## Categorise a large cooking playlist
+
+Run a dry-run report first. This keeps the original playlist as your master Cooking list and proposes tag-like category playlists:
+
+```bash
+scripts/run_cooking_categorizer.sh "PLAYLIST_URL_OR_ID"
+```
+
+Outputs are written under `reports/`:
+
+- `cooking_categories_<playlist_id>.csv` for review/import.
+- `cooking_categories_<playlist_id>.md` as an English category listing.
+
+Chinese/Vietnamese-script items are not categorised until translated to English. Set `GOOGLE_TRANSLATE_API_KEY` or pass `--translate-api-key` to translate those titles/descriptions before rules run.
+
+To create missing `Cooking - ...` playlists and add videos to them:
+
+```bash
+scripts/run_cooking_categorizer.sh "PLAYLIST_URL_OR_ID" --apply
+```
+
+Before `--apply`, set `YOUTUBE_OAUTH_SCOPES=https://www.googleapis.com/auth/youtube`, restart the app, visit `/logout`, then `/login` so Google grants write access. The script does not remove videos from the original playlist.
+
+YouTube playlists still display each video's original YouTube title. The generated Markdown listing uses the translated English title as `display_title` and keeps the original title as a note.
+
+For a reusable one-command setup, set:
+
+```bash
+export COOKING_PLAYLIST="PLAYLIST_URL_OR_ID"
+scripts/run_cooking_categorizer.sh
+```
 
 ## Notes
 

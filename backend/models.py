@@ -1,7 +1,7 @@
 """Pydantic models for API requests and responses."""
 
 from enum import Enum
-from typing import List, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -106,3 +106,21 @@ class PlaylistItemsResponse(BaseModel):
     next_page_token: str = ""
     total_results: int = 0
     results_per_page: int = 0
+
+
+class TitleTranslationRequest(BaseModel):
+    """Titles to translate into a target language."""
+
+    titles: List[str] = Field(default_factory=list, max_length=500)
+    target: Literal["en", "vi"] = "en"
+
+
+class TitleTranslationResponse(BaseModel):
+    """Translations keyed by original title."""
+
+    target: str
+    translations: Dict[str, str]
+    # Titles not translated this time (rate limit or failure); the client may retry them.
+    pending: List[str] = Field(default_factory=list)
+    # Non-zero when Google is rate-limiting: wait this long before asking again.
+    retry_after_seconds: float = 0.0

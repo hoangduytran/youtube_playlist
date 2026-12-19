@@ -5,10 +5,13 @@ const STORAGE = {
   apiKey: "playlistReview.apiKey",
   pageSize: "playlistReview.pageSize",
   source: "playlistReview.source",
+  titleLanguage: "playlistReview.titleLanguage",
+  translateActive: "playlistReview.translateActive",
   workspaceCache: "playlistReview.workspaceCache"
 };
 const WORKSPACE_CACHE_VERSION = 1;
 const PLAYLIST_WATCH_INTERVAL_MS = 30000;
+const TITLE_LANGUAGES = ["original", "en", "vi"];
 
 const state = {
   source: localStorage.getItem(STORAGE.source) || "public",
@@ -41,6 +44,17 @@ const state = {
   watchTimer: null,
   videoCacheByPlaylist: {},
   cacheAvailable: true,
+  titleLanguage: TITLE_LANGUAGES.includes(localStorage.getItem(STORAGE.titleLanguage))
+    ? localStorage.getItem(STORAGE.titleLanguage)
+    : "original",
+  // Set by the Translate button; while on, newly shown pages translate automatically.
+  translateActive: localStorage.getItem(STORAGE.translateActive) === "true",
+  titleTranslations: { en: {}, vi: {} },
+  pendingTitleTranslations: new Set(),
+  fullTranslationRunning: false,
+  visibleTranslationPending: 0,
+  titleTranslationResumeTimer: null,
+  titleTranslationPausedUntil: 0,
   toastTimer: null
 };
 
@@ -101,6 +115,8 @@ function cacheElements() {
     videoSortField: document.getElementById("video-sort-field"),
     videoSortDir: document.getElementById("video-sort-dir"),
     reviewFilter: document.getElementById("review-filter"),
+    titleLanguage: document.getElementById("title-language"),
+    translateTitles: document.getElementById("translate-titles"),
     pageSize: document.getElementById("page-size"),
     firstPage: document.getElementById("first-page"),
     prevPage: document.getElementById("prev-page"),
@@ -118,6 +134,8 @@ function hydrateControls() {
   els.apiKey.value = state.apiKey;
   els.channelInput.value = DEFAULT_CHANNEL;
   els.pageSize.value = String(state.pageSize);
+  els.titleLanguage.value = state.titleLanguage;
+  syncTranslateButton();
   updateAuthState();
 }
 
@@ -207,7 +225,7 @@ function bindEvents() {
   els.exportCsv.addEventListener("click", exportCsv);
 
   els.videoSearch.addEventListener("input", () => {
-    state.query = els.videoSearch.value.trim().toLowerCase();
+    state.query = searchText(els.videoSearch.value.trim());
     state.pageIndex = 0;
     applyVideoFilters();
   });
@@ -227,6 +245,26 @@ function bindEvents() {
   els.reviewFilter.addEventListener("change", () => {
     state.reviewFilter = els.reviewFilter.value;
     state.pageIndex = 0;
+    applyVideoFilters();
+  });
+
+  els.titleLanguage.addEventListener("change", () => {
+    state.titleLanguage = els.titleLanguage.value;
+    localStorage.setItem(STORAGE.titleLanguage, state.titleLanguage);
+    if (state.titleLanguage === "original") setTranslateActive(false);
+    syncTranslateButton();
+    applyVideoFilters();
+  });
+
+  els.translateTitles.addEventListener("click", () => {
+    if (state.titleLanguage === "original") {
+      state.titleLanguage = "en";
+      els.titleLanguage.value = "en";
+      localStorage.setItem(STORAGE.titleLanguage, "en");
+    }
+    state.titleTranslationPausedUntil = 0;
+    setTranslateActive(true);
+    syncTranslateButton();
     applyVideoFilters();
   });
 
@@ -590,7 +628,9 @@ async function openPlaylist(playlist, { forceReload = false } = {}) {
   state.loadSequence += 1;
   const loadId = state.loadSequence;
   state.currentPlaylist = playlist;
-  const cachedVideos = forceReload ? null : state.videoCacheByPlaylist[playlist.id];
+  const storedVideos = forceReload ? null : state.videoCacheByPlaylist[playlist.id];
+  // An empty cache entry (e.g. from an interrupted load) is no cache at all.
+  const cachedVideos = storedVideos?.items?.length ? storedVideos : null;
   state.items = cachedVideos?.items || [];
   state.filteredItems = [];
   state.nextItemPageToken = cachedVideos?.nextItemPageToken || "";
@@ -604,7 +644,8 @@ async function openPlaylist(playlist, { forceReload = false } = {}) {
   applyVideoFilters();
   setItemButtons();
 
-  if (cachedVideos) {
+  const cacheIsComplete = cachedVideos && !state.nextItemPageToken;
+  if (cacheIsComplete) {
     updateProgress();
     saveWorkspaceCache();
     return;
@@ -612,7 +653,8 @@ async function openPlaylist(playlist, { forceReload = false } = {}) {
 
   state.abortController = new AbortController();
   try {
-    await fetchNextItemPage(loadId);
+    // Partial cache: resume from the saved page token instead of starting over.
+    if (!cachedVideos) await fetchNextItemPage(loadId);
     await autoLoadItems(loadId);
   } catch (error) {
     if (error.name !== "AbortError") showError(error);
@@ -1133,7 +1175,26 @@ function videoMatchesFilter(item, reviewedMap) {
   if (state.reviewFilter === "reviewed" && !reviewed) return false;
   if (state.reviewFilter === "open" && reviewed) return false;
   if (!state.query) return true;
-  return item.title.toLowerCase().includes(state.query);
+  return videoSearchTexts(item).some((text) => searchText(text).includes(state.query));
+}
+
+// The original title plus every translation fetched so far (English and
+// Vietnamese), so a search matches whichever language the user types in.
+function videoSearchTexts(item) {
+  const texts = [item.title];
+  Object.values(state.titleTranslations).forEach((translations) => {
+    if (translations[item.title]) texts.push(translations[item.title]);
+  });
+  return texts;
+}
+
+// Lowercase and drop accents so "pho bo" matches "phở bò".
+function searchText(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase();
 }
 
 function sortVideoItems(items, reviewedMap) {
@@ -1182,6 +1243,168 @@ function renderVideoTable() {
   }
 
   syncVideoPager(totalPages);
+  translateVisibleTitles(visible);
+}
+
+// Mirrors backend needs_translation(): English targets only titles with
+// non-ASCII letters; Vietnamese targets any title with letters.
+const NON_ASCII_LETTER_PATTERN = /(?![\u0000-\u007F])\p{L}/u;
+const ANY_LETTER_PATTERN = /\p{L}/u;
+
+function needsTranslation(title, language) {
+  const pattern = language === "en" ? NON_ASCII_LETTER_PATTERN : ANY_LETTER_PATTERN;
+  return pattern.test(title || "");
+}
+
+function translatedTitle(item) {
+  const language = state.titleLanguage;
+  if (language === "original") return "";
+  const translated = state.titleTranslations[language]?.[item.title] || "";
+  if (!translated || translated.trim().toLowerCase() === item.title.trim().toLowerCase()) return "";
+  return translated;
+}
+
+function setTranslateActive(active) {
+  state.translateActive = active;
+  localStorage.setItem(STORAGE.translateActive, String(active));
+}
+
+function syncTranslateButton() {
+  const language = state.titleLanguage;
+  const active = state.translateActive && language !== "original";
+  els.translateTitles.classList.toggle("is-active", active);
+  const label = els.translateTitles.querySelector("span");
+  if (!label) return;
+  if (active && state.visibleTranslationPending > 0) {
+    label.textContent = "Translating page…";
+    return;
+  }
+  if (!active || !state.fullTranslationRunning) {
+    label.textContent = "Translate";
+    return;
+  }
+  const titles = [...new Set(state.items.map((item) => item.title))]
+    .filter((title) => needsTranslation(title, language));
+  const known = state.titleTranslations[language] || {};
+  const done = titles.filter((title) => title in known).length;
+  label.textContent = `Translating ${done}/${titles.length}`;
+}
+
+// Background chunk size; the server batches these into a few Google requests.
+const TITLE_TRANSLATION_BATCH = 200;
+
+async function translateVisibleTitles(visibleItems) {
+  const titles = visibleItems.map((item) => item.title);
+  const hasWork = state.translateActive
+    && state.titleLanguage !== "original"
+    && untranslatedTitles(titles, state.titleLanguage).length > 0;
+  if (hasWork) {
+    state.visibleTranslationPending += 1;
+    syncTranslateButton();
+  }
+  let result;
+  try {
+    result = await requestTitleTranslations(titles, state.titleLanguage);
+  } finally {
+    if (hasWork) {
+      state.visibleTranslationPending -= 1;
+      syncTranslateButton();
+    }
+  }
+  if (result === "translated" && state.titleLanguage !== "original") refreshAfterTranslation();
+  translateRemainingTitles();
+}
+
+// Translate every loaded title (not just the visible page) so search can match
+// translated text across the whole playlist. Runs one batch at a time.
+async function translateRemainingTitles() {
+  if (state.fullTranslationRunning) return;
+  state.fullTranslationRunning = true;
+  try {
+    while (state.translateActive && state.titleLanguage !== "original") {
+      const language = state.titleLanguage;
+      const remaining = untranslatedTitles(state.items.map((item) => item.title), language);
+      if (!remaining.length) break;
+      syncTranslateButton();
+      const result = await requestTitleTranslations(remaining.slice(0, TITLE_TRANSLATION_BATCH), language);
+      if (result === "error") break;
+      // Safety net: stop if a round settled nothing (never spin on the same titles).
+      if (untranslatedTitles(state.items.map((item) => item.title), language).length >= remaining.length) break;
+      if (result === "translated" && state.query && language === state.titleLanguage) {
+        applyVideoFilters();
+      }
+    }
+  } finally {
+    state.fullTranslationRunning = false;
+    syncTranslateButton();
+  }
+}
+
+function untranslatedTitles(titles, language) {
+  const known = state.titleTranslations[language] || {};
+  return [...new Set(titles)].filter((title) => (
+    needsTranslation(title, language)
+    && !(title in known)
+    && !state.pendingTitleTranslations.has(`${language}\t${title}`)
+  ));
+}
+
+// Returns "none" (nothing to do), "translated", or "error".
+async function requestTitleTranslations(candidateTitles, language) {
+  if (language === "original" || !state.translateActive) return "none";
+  if (Date.now() < state.titleTranslationPausedUntil) return "error";
+  const titles = untranslatedTitles(candidateTitles, language);
+  if (!titles.length) return "none";
+  const known = state.titleTranslations[language];
+  const pendingKeys = titles.map((title) => `${language}\t${title}`);
+  pendingKeys.forEach((key) => state.pendingTitleTranslations.add(key));
+  try {
+    const data = await apiPost("/api/translate-titles", { titles, target: language });
+    const translations = data.translations || {};
+    const pending = new Set(data.pending || []);
+    // Titles still pending (rate limit) stay unknown so they are retried later;
+    // anything else the server returned nothing for is recorded as "" (no translation).
+    titles.forEach((title) => {
+      if (translations[title]) {
+        known[title] = translations[title];
+      } else if (!pending.has(title)) {
+        known[title] = "";
+      }
+    });
+    const retryAfter = Number(data.retry_after_seconds) || 0;
+    if (retryAfter > 0) {
+      pauseTitleTranslation(retryAfter * 1000, "Google is rate-limiting translation");
+      return Object.keys(translations).length ? "translated" : "error";
+    }
+    return "translated";
+  } catch (error) {
+    pauseTitleTranslation(60000, `Title translation unavailable: ${error.message}`);
+    return "error";
+  } finally {
+    pendingKeys.forEach((key) => state.pendingTitleTranslations.delete(key));
+  }
+}
+
+// Stop asking for translations for a while, tell the user once, then resume.
+function pauseTitleTranslation(delayMs, reason) {
+  const alreadyPaused = Date.now() < state.titleTranslationPausedUntil;
+  state.titleTranslationPausedUntil = Date.now() + delayMs;
+  if (!alreadyPaused) {
+    toast(`${reason}; retrying in ${Math.ceil(delayMs / 1000)} s.`);
+  }
+  clearTimeout(state.titleTranslationResumeTimer);
+  state.titleTranslationResumeTimer = setTimeout(() => {
+    state.titleTranslationPausedUntil = 0;
+    if (state.translateActive && state.titleLanguage !== "original") renderVideoTable();
+  }, delayMs + 500);
+}
+
+function refreshAfterTranslation() {
+  if (state.query) {
+    applyVideoFilters();
+  } else {
+    renderVideoTable();
+  }
 }
 
 function syncVideoPager(totalPages) {
@@ -1281,6 +1504,13 @@ function createVideoTitleCell(item) {
   titleLink.target = "_blank";
   titleLink.rel = "noreferrer";
   titleWrap.append(titleLink);
+  const translated = translatedTitle(item);
+  if (translated) {
+    const translatedEl = createEl("span", "video-title-translated", translated);
+    translatedEl.lang = state.titleLanguage;
+    translatedEl.title = state.titleLanguage === "vi" ? "Vietnamese translation" : "English translation";
+    titleWrap.append(translatedEl);
+  }
   if (item.videoId) titleWrap.append(createEl("span", "", item.videoId));
   titleCell.append(titleWrap);
   return titleCell;
@@ -1367,11 +1597,12 @@ function exportCsv() {
   if (!state.currentPlaylist || !state.filteredItems.length) return;
   const reviewedMap = getReviewMap(state.currentPlaylist.id);
   const rows = [
-    ["position", "reviewed", "title", "channel", "added", "video_id", "url"],
+    ["position", "reviewed", "title", `title_${state.titleLanguage === "original" ? "translated" : state.titleLanguage}`, "channel", "added", "video_id", "url"],
     ...state.filteredItems.map((item) => [
       item.position,
       reviewedMap[item.videoId || item.playlistItemId] ? "yes" : "no",
       item.title,
+      translatedTitle(item),
       item.channelTitle,
       item.publishedAt,
       item.videoId,

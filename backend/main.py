@@ -22,6 +22,8 @@ from backend.models import (
     PlaylistRequest,
     PlaylistSourceResponse,
     ServerSettings,
+    TitleTranslationRequest,
+    TitleTranslationResponse,
 )
 from backend.oauth_service import GoogleOAuthService, create_oauth_service
 from backend.services import (
@@ -29,6 +31,7 @@ from backend.services import (
     PlaylistSourceRegistry,
     create_playlist_registry,
 )
+from backend.translation import TitleTranslationService, WebGoogleTranslateClient
 from backend.youtube_client import ApiCredentials, HttpYouTubeApiClient
 
 
@@ -51,6 +54,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.playlist_registry = create_playlist_registry(youtube_client)
         app.state.playlist_items_service = PlaylistItemsService(youtube_client)
         app.state.oauth_service = create_oauth_service(settings)
+        app.state.title_translation_service = TitleTranslationService(
+            WebGoogleTranslateClient(http_client),
+            settings.title_translation_cache_file,
+        )
         yield
     debug_log("Stopped YouTube playlist review backend")
 
@@ -95,6 +102,12 @@ def get_oauth_service(request: Request) -> GoogleOAuthService:
     return request.app.state.oauth_service
 
 
+def get_title_translation_service(request: Request) -> TitleTranslationService:
+    """Return the app title translation service."""
+
+    return request.app.state.title_translation_service
+
+
 app = FastAPI(title="YouTube Playlist Review", lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
@@ -115,6 +128,16 @@ async def redirect_to_oauth_host(request: Request, call_next):
             status_code=307,
         )
     return await call_next(request)
+
+
+@app.middleware("http")
+async def revalidate_frontend_files(request: Request, call_next):
+    """Make browsers revalidate the UI so edited app.js/styles.css are never stale."""
+
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/statics/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.exception_handler(AppError)
@@ -174,14 +197,28 @@ async def oauth_callback(
 ) -> RedirectResponse:
     """Handle Google's OAuth callback and store credentials locally."""
 
-    stored_state = request.session.pop("oauth_state", None)
-    code_verifier = request.session.pop("oauth_code_verifier", "")
+    stored_state = request.session.get("oauth_state")
     returned_state = request.query_params.get("state")
     if not stored_state or returned_state != stored_state:
-        raise HTTPException(
-            status_code=400,
-            detail="OAuth state is missing or does not match.",
+        debug_log(
+            "OAuth callback state mismatch "
+            f"(stored={'present' if stored_state else 'missing'}, "
+            f"returned={'present' if returned_state else 'missing'})"
         )
+        if request.session.pop("oauth_retried", False):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "OAuth state is missing or does not match. "
+                    "Open /login in a fresh tab and complete sign-in once."
+                ),
+            )
+        # A stale or replayed callback (old tab, Back, reload): restart once.
+        request.session["oauth_retried"] = True
+        return RedirectResponse("/login")
+    request.session.pop("oauth_state", None)
+    request.session.pop("oauth_retried", None)
+    code_verifier = request.session.pop("oauth_code_verifier", "")
     oauth_service.save_callback_credentials(
         str(request.url),
         stored_state,
@@ -234,6 +271,22 @@ async def load_playlist_items(
     """Load one page of videos from a playlist."""
 
     return await service.load_page(payload, credentials)
+
+
+@app.post("/api/translate-titles", response_model=TitleTranslationResponse)
+async def translate_titles(
+    payload: TitleTranslationRequest,
+    service: TitleTranslationService = Depends(get_title_translation_service),
+) -> TitleTranslationResponse:
+    """Translate video titles to English or Vietnamese (cached on disk)."""
+
+    result = await service.translate_titles_detailed(payload.titles, payload.target)
+    return TitleTranslationResponse(
+        target=payload.target,
+        translations=result.translations,
+        pending=result.pending,
+        retry_after_seconds=result.retry_after_seconds,
+    )
 
 
 def static_file(name: str) -> Path:

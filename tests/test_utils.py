@@ -31,3 +31,8 @@ def test_extract_playlist_id_from_raw_text() -> None:
 
     assert playlist_id == "PLabcdefghijklmno"
 
+
+def test_extract_playlist_id_rejects_placeholder_text() -> None:
+    playlist_id = extract_playlist_id("PLAYLIST_URL_OR_ID")
+
+    assert playlist_id == ""
